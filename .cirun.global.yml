@@ -16,3 +16,20 @@ runners:
         - email: nsgo-ci-vm@nsgo-ci-runners.iam.gserviceaccount.com
           scopes:
             - https://www.googleapis.com/auth/logging.write
+  # Windows Server 2025 in the nsgo-ci-runners-qq project, which bills a separate account's credit; GCP's Windows images carry their own pay-as-you-go license.
+  - name: windows
+    cloud: gcp
+    instance_type: c2d-standard-8
+    machine_image: windows-cloud:windows-server-2025-dc-v20261210
+    preemptible: true
+    region: us-central1-a
+    labels:
+      - cirun-windows
+    extra_config:
+      project_id: nsgo-ci-runners-qq
+      baseDisk:
+        diskSizeGb: 128
+      serviceAccounts:
+        - email: nsgo-ci-vm@nsgo-ci-runners-qq.iam.gserviceaccount.com
+          scopes:
+            - https://www.googleapis.com/auth/logging.write
