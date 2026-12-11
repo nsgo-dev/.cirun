@@ -34,3 +34,30 @@ runners:
         - email: nsgo-ci-vm@nsgo-ci-runners-qq.iam.gserviceaccount.com
           scopes:
             - https://www.googleapis.com/auth/logging.write
+  # Android emulator jobs in the nsgo-ci-runners-hz project, which bills a separate account's credit. N2 runs nested virtualization, which the image's enable-vmx license turns on, so the emulator gets /dev/kvm; N2 also needs the gVNIC interface below and an image with the GVNIC guest OS feature.
+  - name: android
+    cloud: gcp
+    instance_type: n2-standard-8
+    # Built by image/build-android.sh: the linux runner's image plus a JDK, the Android SDK at /usr/local/lib/android/sdk with the packages nsgo's android-emulator jobs install, and /dev/kvm open to every user.
+    machine_image: nsgo-ci-runners-hz:nsgo-ci-android-2404-202612111238
+    preemptible: true
+    region: us-central1-a
+    labels:
+      - cirun-android
+    extra_config:
+      project_id: nsgo-ci-runners-hz
+      baseDisk:
+        diskSizeGb: 100
+      networkInterfaces:
+        - nicType: GVNIC
+          network: "global/networks/default"
+          accessConfigs:
+            - type: ONE_TO_ONE_NAT
+              name: "External NAT"
+              networkTier: PREMIUM
+          stackType: IPV4_ONLY
+          subnetwork: "projects/nsgo-ci-runners-hz/regions/us-central1/subnetworks/default"
+      serviceAccounts:
+        - email: nsgo-ci-vm@nsgo-ci-runners-hz.iam.gserviceaccount.com
+          scopes:
+            - https://www.googleapis.com/auth/logging.write
