@@ -1,0 +1,18 @@
+# Cirun runners for every nsgo-dev repository: one GCP Spot VM per job in the nsgo-ci-runners project, deleted when the job ends, so these jobs take none of the 20 runners the organization's repositories share. A workflow job uses one with runs-on: "cirun-linux--${{ github.run_id }}" (the suffix ties each VM to its job).
+runners:
+  - name: linux
+    cloud: gcp
+    instance_type: c2d-standard-8
+    machine_image: ubuntu-2404-lts-amd64
+    preemptible: true
+    region: us-central1-a
+    labels:
+      - cirun-linux
+    extra_config:
+      baseDisk:
+        diskSizeGb: 100
+      # Pull requests from forks run here too, so the VM carries a service account with no roles: code on it gets no Google Cloud access.
+      serviceAccounts:
+        - email: nsgo-ci-vm@nsgo-ci-runners.iam.gserviceaccount.com
+          scopes:
+            - https://www.googleapis.com/auth/logging.write
