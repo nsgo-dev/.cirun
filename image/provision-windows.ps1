@@ -1,4 +1,4 @@
-# Provisions the windows runner image: build-windows.sh passes this file as the build VM's windows-startup-script-ps1, so the GCE agent runs it as SYSTEM on every boot and copies its output to serial port 1. It installs the language capabilities nsgo's windows job adds in its "Install CJK IME input profiles" step (that step skips capabilities already installed), Git for Windows with its bin directory on the machine PATH (shell: bash steps, as on GitHub's hosted images) and the WebView2 Evergreen Runtime, reboots while Windows has servicing work pending, then prepares the interactive desktop and runs GCESysprep, which generalizes the disk, and shuts the VM down for imaging. Any failure prints NSGO_PROVISION_FAILED and leaves the VM running for the build script to see and delete.
+# Provisions the windows runner image: build-windows.sh passes this file as the build VM's windows-startup-script-ps1, so the GCE agent runs it as SYSTEM on every boot and copies its output to serial port 1. It installs the language capabilities nsgo's windows job adds in its "Install CJK IME input profiles" step (that step skips capabilities already installed), Git for Windows with its bin directory on the machine PATH (shell: bash steps, as on GitHub's hosted images) and the WebView2 Evergreen Runtime, sets the console display to 1024x768 at logon as on GitHub's hosted images, reboots while Windows has servicing work pending, then prepares the interactive desktop and runs GCESysprep, which generalizes the disk, and shuts the VM down for imaging. Any failure prints NSGO_PROVISION_FAILED and leaves the VM running for the build script to see and delete.
 #
 # The interactive desktop: nsgo's native window, focus, WebView2, screen capture and IME tests need a logged-on desktop session, but Cirun's default Windows bootstrap registers the GitHub runner as a service, whose jobs run in session 0 with no desktop. The windows runner in .cirun.global.yml therefore sets extra_config run_as: interactive and runner_user: runner, which makes Cirun's bootstrap start the runner from a scheduled task that fires at the logon of that user, after waiting up to 100 seconds for an active session. This script provides that session: it creates the local administrator runner and installs C:\ProgramData\nsgo\autologon.ps1, and after GCESysprep it puts a call to that script at the top of the SetupComplete.cmd GCESysprep writes. Windows runs SetupComplete.cmd as SYSTEM once, on each VM's first boot after setup and before the logon screen, where the script gives runner a new random password, stores it only as the LSA DefaultPassword secret and turns on AutoAdminLogon, so Winlogon logs runner on to the console while Cirun's bootstrap is still registering the runner. The password is never printed, written to a file or kept in the image, and differs on every VM.
 $ErrorActionPreference = 'Stop'
@@ -171,6 +171,53 @@ public static class NsgoLsa {
   Write-Host "NSGO_PROVISION installed $autologonDir\autologon.ps1"
 }
 
+# GCE's console display comes up at 640x480 in the logged-on session; GitHub's hosted Windows runners have 1024x768, which nsgo's window placement tests assume room for. Display modes are per session, so a machine Run entry sets the mode at each logon of runner, before the runner, which starts at the same logon, takes a job.
+function Install-DisplayMode {
+  New-Item -ItemType Directory -Force -Path $autologonDir | Out-Null
+  $script = @'
+# Runs at the logon of runner from HKLM\...\Run: sets the console display to 1024x768. Its log is nsgo-display.log in the user's local app data.
+$log = Join-Path $env:LOCALAPPDATA 'nsgo-display.log'
+try {
+  Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class NsgoDisplay {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  struct DevMode {
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string DeviceName;
+    public short SpecVersion, DriverVersion, Size, DriverExtra;
+    public int Fields, PositionX, PositionY, DisplayOrientation, DisplayFixedOutput;
+    public short Color, Duplex, YResolution, TTOption, Collate;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string FormName;
+    public short LogPixels;
+    public int BitsPerPel, PelsWidth, PelsHeight, DisplayFlags, DisplayFrequency, ICMMethod, ICMIntent, MediaType, DitherType, Reserved1, Reserved2, PanningWidth, PanningHeight;
+  }
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettings(string device, int mode, ref DevMode dm);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettings(ref DevMode dm, int flags);
+  public static string Set(int width, int height) {
+    DevMode dm = new DevMode();
+    dm.Size = (short)Marshal.SizeOf(dm);
+    if (!EnumDisplaySettings(null, -1, ref dm)) return "EnumDisplaySettings failed";
+    string was = dm.PelsWidth + "x" + dm.PelsHeight;
+    if (dm.PelsWidth == width && dm.PelsHeight == height) return "already " + was;
+    dm.PelsWidth = width;
+    dm.PelsHeight = height;
+    dm.Fields = 0x80000 | 0x100000;
+    int result = ChangeDisplaySettings(ref dm, 1);
+    return was + " -> " + width + "x" + height + ", ChangeDisplaySettings returned " + result;
+  }
+}
+"@
+  "$(Get-Date -Format o) $([NsgoDisplay]::Set(1024, 768))" | Add-Content -Path $log
+} catch {
+  "$(Get-Date -Format o) failed: $_" | Add-Content -Path $log
+}
+'@
+  Set-Content -Path "$autologonDir\display.ps1" -Value $script -Encoding UTF8
+  Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' -Name NsgoDisplayMode -Value "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$autologonDir\display.ps1`""
+  Write-Host "NSGO_PROVISION installed $autologonDir\display.ps1 at logon"
+}
+
 # GCESysprep has just written SetupComplete.cmd to start GCE's instance setup, whose first step deletes that file; the autologon line goes above it so it runs first.
 function Add-AutologonToSetupComplete {
   $setupComplete = "$env:WinDir\Setup\Scripts\SetupComplete.cmd"
@@ -227,6 +274,7 @@ try {
   Set-DesktopPolicy
   New-RunnerUser
   Install-AutologonScript
+  Install-DisplayMode
 
   Remove-Item -Recurse -Force -Path $state
   $sysprep = (Get-Command GCESysprep).Source
