@@ -1,6 +1,6 @@
 # Provisions the windows runner image: build-windows.sh passes this file as the build VM's windows-startup-script-ps1, so the GCE agent runs it as SYSTEM on every boot and copies its output to serial port 1. It installs the language capabilities nsgo's windows job adds in its "Install CJK IME input profiles" step (that step skips capabilities already installed), Git for Windows with its bin directory on the machine PATH (shell: bash steps, as on GitHub's hosted images) and the WebView2 Evergreen Runtime, reboots while Windows has servicing work pending, then prepares the interactive desktop and runs GCESysprep, which generalizes the disk, and shuts the VM down for imaging. Any failure prints NSGO_PROVISION_FAILED and leaves the VM running for the build script to see and delete.
 #
-# The interactive desktop: nsgo's native window, focus, WebView2, screen capture and IME tests need a logged-on desktop session, but Cirun's default Windows bootstrap registers the GitHub runner as a service, whose jobs run in session 0 with no desktop. The windows runner in .cirun.global.yml therefore sets extra_config run_as: interactive and runner_user: runner, which makes Cirun's bootstrap start the runner from a scheduled task that fires at the logon of that user, after waiting up to 100 seconds for an active session. This script provides that session: it creates the local administrator runner with a random password that is generated here and never printed or stored outside the image, and passes GCESysprep an answer file whose oobeSystem pass turns on AutoLogon for runner, so every VM booted from the image logs runner on to the console as Windows setup finishes. The answer file is deleted before the VM shuts down; Windows setup removes the password from its cached copy after using it.
+# The interactive desktop: nsgo's native window, focus, WebView2, screen capture and IME tests need a logged-on desktop session, but Cirun's default Windows bootstrap registers the GitHub runner as a service, whose jobs run in session 0 with no desktop. The windows runner in .cirun.global.yml therefore sets extra_config run_as: interactive and runner_user: runner, which makes Cirun's bootstrap start the runner from a scheduled task that fires at the logon of that user, after waiting up to 100 seconds for an active session. This script provides that session: it creates the local administrator runner and installs C:\ProgramData\nsgo\autologon.ps1, and after GCESysprep it puts a call to that script at the top of the SetupComplete.cmd GCESysprep writes. Windows runs SetupComplete.cmd as SYSTEM once, on each VM's first boot after setup and before the logon screen, where the script gives runner a new random password, stores it only as the LSA DefaultPassword secret and turns on AutoAdminLogon, so Winlogon logs runner on to the console while Cirun's bootstrap is still registering the runner. The password is never printed, written to a file or kept in the image, and differs on every VM.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
@@ -11,7 +11,7 @@ $capabilities = @(
 )
 $state = 'C:\nsgo-provision'
 $runnerUser = 'runner'
-$answerFile = 'C:\nsgo-unattend.xml'
+$autologonDir = 'C:\ProgramData\nsgo'
 $webView2Client = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
 
 function Test-RebootPending {
@@ -60,15 +60,12 @@ function Install-WebView2 {
   Write-Host "NSGO_PROVISION WebView2 Runtime $version"
 }
 
-# Creates the autologon user with a fresh random password (on every run, so a rerun after a reboot still matches the answer file written below) and returns that password.
-function Set-RunnerUser {
-  $bytes = New-Object byte[] 30
-  [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
-  $password = 'Nsgo-' + [Convert]::ToBase64String($bytes) + '-9a'
-  $secure = ConvertTo-SecureString -AsPlainText $password -Force
-  if (Get-LocalUser -Name $runnerUser -ErrorAction SilentlyContinue) {
-    Set-LocalUser -Name $runnerUser -Password $secure
-  } else {
+# Creates the autologon user. Its password here is random and thrown away: autologon.ps1 replaces it on every VM.
+function New-RunnerUser {
+  if (-not (Get-LocalUser -Name $runnerUser -ErrorAction SilentlyContinue)) {
+    $bytes = New-Object byte[] 30
+    [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+    $secure = ConvertTo-SecureString -AsPlainText ('Nsgo-' + [Convert]::ToBase64String($bytes) + '-9a') -Force
     New-LocalUser -Name $runnerUser -Password $secure -AccountNeverExpires -PasswordNeverExpires -Description 'GitHub Actions runner (console autologon)' | Out-Null
     Add-LocalGroupMember -Group 'Administrators' -Member $runnerUser
   }
@@ -95,7 +92,6 @@ function Set-RunnerUser {
     [GC]::Collect()
     reg.exe unload 'HKU\NsgoRunner' | Out-Null
   }
-  $password
 }
 
 # Keeps the console session usable by tests: nothing opens a window over theirs at logon, the display never sleeps, the session never locks, and crashing processes do not wait on an error dialog.
@@ -118,27 +114,71 @@ function Set-DesktopPolicy {
   Write-Host 'NSGO_PROVISION desktop policy set'
 }
 
-# GCE's own answer file plus AutoLogon for the runner user in the oobeSystem pass.
-function Write-AnswerFile([string]$password) {
-  $gce = 'C:\Program Files\Google\Compute Engine\sysprep\unattended.xml'
-  $ns = 'urn:schemas-microsoft-com:unattend'
-  [xml]$xml = Get-Content -Raw -Path $gce
-  $m = New-Object System.Xml.XmlNamespaceManager $xml.NameTable
-  $m.AddNamespace('u', $ns)
-  $shell = $xml.SelectSingleNode("/u:unattend/u:settings[@pass='oobeSystem']/u:component[@name='Microsoft-Windows-Shell-Setup']", $m)
-  if (-not $shell) { throw "no oobeSystem Microsoft-Windows-Shell-Setup component in $gce" }
-  $auto = $xml.CreateElement('AutoLogon', $ns)
-  $pw = $xml.CreateElement('Password', $ns)
-  foreach ($kv in @(@('Value', $password), @('PlainText', 'true'))) {
-    $e = $xml.CreateElement($kv[0], $ns); $e.InnerText = $kv[1]; [void]$pw.AppendChild($e)
+# The script SetupComplete.cmd runs on each VM's first boot; it holds no secret.
+function Install-AutologonScript {
+  New-Item -ItemType Directory -Force -Path $autologonDir | Out-Null
+  $script = @'
+# Runs from SetupComplete.cmd as SYSTEM on the VM's first boot, before the logon screen: a new random password for runner, kept only in the LSA DefaultPassword secret that Winlogon reads, and AutoAdminLogon. Its log is autologon.log beside it.
+$ErrorActionPreference = 'Stop'
+$log = Join-Path $PSScriptRoot 'autologon.log'
+try {
+  Add-Type -TypeDefinition @"
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+public static class NsgoLsa {
+  [StructLayout(LayoutKind.Sequential)] struct UnicodeString { public ushort Length; public ushort MaximumLength; public IntPtr Buffer; }
+  [StructLayout(LayoutKind.Sequential)] struct ObjectAttributes { public int Length; public IntPtr RootDirectory; public IntPtr ObjectName; public uint Attributes; public IntPtr SecurityDescriptor; public IntPtr SecurityQualityOfService; }
+  [DllImport("advapi32.dll")] static extern uint LsaOpenPolicy(IntPtr system, ref ObjectAttributes attributes, uint access, out IntPtr policy);
+  [DllImport("advapi32.dll")] static extern uint LsaStorePrivateData(IntPtr policy, ref UnicodeString key, ref UnicodeString data);
+  [DllImport("advapi32.dll")] static extern uint LsaClose(IntPtr policy);
+  [DllImport("advapi32.dll")] static extern int LsaNtStatusToWinError(uint status);
+  static UnicodeString Str(string s) { UnicodeString u; u.Buffer = Marshal.StringToHGlobalUni(s); u.Length = (ushort)(s.Length * 2); u.MaximumLength = (ushort)(s.Length * 2 + 2); return u; }
+  public static void Store(string name, string value) {
+    ObjectAttributes attributes = new ObjectAttributes();
+    attributes.Length = Marshal.SizeOf(attributes);
+    IntPtr policy;
+    uint status = LsaOpenPolicy(IntPtr.Zero, ref attributes, 0x000F0FFF, out policy);
+    if (status != 0) throw new Win32Exception(LsaNtStatusToWinError(status));
+    UnicodeString key = Str(name), data = Str(value);
+    try {
+      status = LsaStorePrivateData(policy, ref key, ref data);
+      if (status != 0) throw new Win32Exception(LsaNtStatusToWinError(status));
+    } finally {
+      LsaClose(policy);
+      Marshal.FreeHGlobal(key.Buffer);
+      Marshal.ZeroFreeGlobalAllocUnicode(data.Buffer);
+    }
   }
-  [void]$auto.AppendChild($pw)
-  foreach ($kv in @(@('Enabled', 'true'), @('LogonCount', '999'), @('Username', $runnerUser))) {
-    $e = $xml.CreateElement($kv[0], $ns); $e.InnerText = $kv[1]; [void]$auto.AppendChild($e)
-  }
-  [void]$shell.AppendChild($auto)
-  $xml.Save($answerFile)
-  Write-Host "NSGO_PROVISION answer file written with AutoLogon for $runnerUser"
+}
+"@
+  $bytes = New-Object byte[] 30
+  [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+  $password = 'Nsgo-' + [Convert]::ToBase64String($bytes) + '-9a'
+  Set-LocalUser -Name 'runner' -Password (ConvertTo-SecureString -AsPlainText $password -Force)
+  [NsgoLsa]::Store('DefaultPassword', $password)
+  $winlogon = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
+  Remove-ItemProperty -Path $winlogon -Name DefaultPassword, AutoLogonCount -ErrorAction SilentlyContinue
+  Set-ItemProperty -Path $winlogon -Name DefaultUserName -Value 'runner'
+  Set-ItemProperty -Path $winlogon -Name DefaultDomainName -Value $env:COMPUTERNAME
+  Set-ItemProperty -Path $winlogon -Name AutoAdminLogon -Value '1'
+  "$(Get-Date -Format o) autologon configured for runner" | Add-Content -Path $log
+} catch {
+  "$(Get-Date -Format o) autologon failed: $_" | Add-Content -Path $log
+}
+'@
+  Set-Content -Path "$autologonDir\autologon.ps1" -Value $script -Encoding UTF8
+  Write-Host "NSGO_PROVISION installed $autologonDir\autologon.ps1"
+}
+
+# GCESysprep has just written SetupComplete.cmd to start GCE's instance setup, whose first step deletes that file; the autologon line goes above it so it runs first.
+function Add-AutologonToSetupComplete {
+  $setupComplete = "$env:WinDir\Setup\Scripts\SetupComplete.cmd"
+  if (-not (Test-Path $setupComplete)) { throw "GCESysprep wrote no $setupComplete" }
+  $line = "$PSHome\powershell.exe -NoProfile -NoLogo -ExecutionPolicy Bypass -File `"$autologonDir\autologon.ps1`""
+  Set-Content -Path $setupComplete -Value (@($line) + (Get-Content -Path $setupComplete)) -Encoding ASCII
+  Write-Host 'NSGO_PROVISION SetupComplete.cmd:'
+  Get-Content -Path $setupComplete | ForEach-Object { Write-Host "  $_" }
 }
 
 try {
@@ -185,18 +225,19 @@ try {
   Get-WindowsCapability -Online | Where-Object { $_.Name -like 'Language.*' -and $_.State -eq 'Installed' } | ForEach-Object { Write-Host "  $($_.Name)" }
 
   Set-DesktopPolicy
-  Write-AnswerFile (Set-RunnerUser)
+  New-RunnerUser
+  Install-AutologonScript
 
   Remove-Item -Recurse -Force -Path $state
   $sysprep = (Get-Command GCESysprep).Source
-  & $sysprep -ans_file $answerFile -no_shutdown
+  & $sysprep -no_shutdown
   if ($LASTEXITCODE -ne 0) { throw "GCESysprep exited with $LASTEXITCODE" }
-  Remove-Item -Force -Path $answerFile
+  Add-AutologonToSetupComplete
   Write-Host 'NSGO_PROVISION_OK'
+  # build-windows.sh reads the serial port every 30 seconds and cannot read it once the VM has stopped, so the marker needs time to be read.
+  Start-Sleep -Seconds 90
   Stop-Computer -Force
 } catch {
-  # The answer file holds the autologon password; a failed build must not leave it behind for a retry to image.
-  Remove-Item -Force -Path $answerFile -ErrorAction SilentlyContinue
   Write-Host "NSGO_PROVISION_FAILED: $_"
   exit 1
 }
