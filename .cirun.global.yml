@@ -21,8 +21,8 @@ runners:
   - name: windows
     cloud: gcp
     instance_type: c2d-standard-8
-    # Built by image/build-windows.sh: Windows Server 2025 Datacenter with the CJK language capabilities, Git for Windows, the WebView2 Runtime and console autologon for the local user runner, whose password each VM sets at random on its first boot, and a 1024x768 console display.
-    machine_image: nsgo-ci-runners-qq:nsgo-ci-windows-2025-202612111817
+    # Built by image/build-windows.sh: Windows Server 2025 Datacenter with the CJK language capabilities, Git for Windows, the WebView2 Runtime and console autologon for the local user runner, whose password each VM sets at random on its first boot.
+    machine_image: nsgo-ci-runners-qq:nsgo-ci-windows-2025-202612111741
     preemptible: true
     region: us-central1-a
     labels:
