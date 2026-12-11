@@ -1,0 +1,78 @@
+# Rebuilds the Linux runner image every week with image/build.sh, points the linux runner in .cirun.global.yml at it and keeps only the newest two images of the family. Signs in to the nsgo-ci-runners project keylessly through Workload Identity Federation, which only trusts this repository's main branch. Runs on a GitHub-hosted runner: Cirun never gives jobs in the .cirun repository a runner.
+name: Rebuild runner image
+
+on:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  id-token: write
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: rebuild-image
+  cancel-in-progress: false
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      PROJECT: nsgo-ci-runners
+      FAMILY: nsgo-ci-ubuntu-2404
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: projects/2723766540/locations/global/workloadIdentityPools/github/providers/nsgo-dev-cirun
+          service_account: image-builder@nsgo-ci-runners.iam.gserviceaccount.com
+
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+
+      - name: Build image
+        id: build
+        # gcloud compute ssh logs in as the local user name; a neutral name keeps the build login from creating a "runner" account in the image, the name GitHub's runner software uses.
+        env:
+          USER: image-build
+          LOGNAME: image-build
+        run: |
+          image/build.sh | tee build.log
+          image=$(sed -n "s/^image: $PROJECT://p" build.log | tail -n 1)
+          test -n "$image"
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+
+      - name: Point the linux runner at the new image
+        env:
+          IMAGE: ${{ steps.build.outputs.image }}
+        run: |
+          awk -v img="$PROJECT:$IMAGE" '
+            /^  - name: / { runner = $3 }
+            runner == "linux" && /^    machine_image: / { sub(/machine_image: .*/, "machine_image: " img); done = 1 }
+            { print }
+            END { if (!done) exit 1 }
+          ' .cirun.global.yml > .cirun.global.yml.new
+          mv .cirun.global.yml.new .cirun.global.yml
+          git diff --exit-code --quiet .cirun.global.yml && { echo "machine_image already $IMAGE"; exit 0; }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore: point the linux runner at $IMAGE" -- .cirun.global.yml
+          for _ in 1 2 3; do
+            git push origin HEAD:main && exit 0
+            git pull --rebase origin main
+          done
+          exit 1
+
+      - name: Delete all but the newest two images
+        run: |
+          gcloud compute images list --project="$PROJECT" --no-standard-images \
+            --filter="family=$FAMILY" --sort-by=~creationTimestamp --format='value(name)' |
+            tail -n +3 |
+            while read -r old; do
+              gcloud compute images delete "$old" --project="$PROJECT" --quiet
+            done
