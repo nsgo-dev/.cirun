@@ -21,7 +21,7 @@ runners:
   - name: windows
     cloud: gcp
     instance_type: c2d-standard-8
-    machine_image: windows-cloud:windows-server-2025-dc-v20261210
+    machine_image: nsgo-ci-runners-qq:nsgo-ci-windows-2025-202612111403
     preemptible: true
     region: us-central1-a
     labels:
