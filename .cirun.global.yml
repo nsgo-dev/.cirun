@@ -4,7 +4,7 @@ runners:
     cloud: gcp
     instance_type: c2d-standard-8
     # Built by image/build.sh: Ubuntu 24.04 with Node 22, a C toolchain, Docker and nsgo's native test packages, as nsgo-dev's jobs expect from GitHub's ubuntu-24.04 image.
-    machine_image: nsgo-ci-runners:nsgo-ci-ubuntu-2404-202612111203
+    machine_image: nsgo-ci-runners:nsgo-ci-ubuntu-2404-202612111237
     preemptible: true
     region: us-central1-a
     labels:
