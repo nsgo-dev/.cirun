@@ -42,7 +42,7 @@ jobs:
           USER: image-build
           LOGNAME: image-build
         run: |
-          image/build.sh | tee build.log
+          bash image/build.sh | tee build.log
           image=$(sed -n "s/^image: $PROJECT://p" build.log | tail -n 1)
           test -n "$image"
           echo "image=$image" >> "$GITHUB_OUTPUT"
