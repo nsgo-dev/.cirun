@@ -21,13 +21,20 @@ runners:
   - name: windows
     cloud: gcp
     instance_type: c2d-standard-8
-    machine_image: nsgo-ci-runners-qq:nsgo-ci-windows-2025-202612111403
+    # Built by image/build-windows.sh: Windows Server 2025 Datacenter with the CJK language capabilities, Git for Windows, the WebView2 Runtime and console autologon for the local user runner.
+    machine_image: nsgo-ci-runners-qq:nsgo-ci-windows-2025-202612111610
     preemptible: true
     region: us-central1-a
     labels:
       - cirun-windows
     extra_config:
       project_id: nsgo-ci-runners-qq
+      # Cirun's default Windows bootstrap runs the GitHub runner as a service, whose jobs get session 0 and no desktop; interactive starts it from a scheduled task in the console session of runner_user, which the image logs on automatically. nsgo's native window, focus, WebView2, capture and IME tests need that desktop.
+      run_as: interactive
+      runner_user: runner
+      # GCE's virtual display device, which screen capture on the console desktop needs.
+      displayDevice:
+        enableDisplay: true
       baseDisk:
         diskSizeGb: 128
       serviceAccounts:
