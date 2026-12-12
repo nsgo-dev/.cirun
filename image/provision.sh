@@ -29,6 +29,11 @@ apt-get install -y $NSGO_PACKAGES
 
 systemctl enable docker
 
+# No apt run of its own at boot. Ubuntu's apt-daily timers and unattended-upgrades start apt-get soon after a VM boots and hold /var/lib/apt/lists/lock, so a job's own apt-get update fails with "Could not get lock" (exit 100), as nsgo's test job did in run 49030135742. GitHub's image disables them for the same reason; the image is rebuilt weekly, so it does not need to update itself.
+systemctl disable apt-daily.timer apt-daily-upgrade.timer
+systemctl mask apt-daily.service apt-daily-upgrade.service
+apt-get purge -y unattended-upgrades
+
 # Give the runner a per-user runtime directory, as GitHub's image does (a lingering runner user with XDG_RUNTIME_DIR=/run/user/<uid>). Cirun installs the runner at boot as the system service actions.runner.<org>-<repo>.<name>.service, which has neither, so GLib falls back to $XDG_CACHE_HOME for the runtime directory and WebKitGTK's sandbox fails to bind its a11y D-Bus proxy (bwrap: Can't find source path .../a11y-proxy-*). The drop-in matches every nsgo-dev runner unit by its actions.runner.nsgo- prefix; %u would name root in a system unit, so the helper reads the unit's User= instead and hands the directory over through an environment file, which systemd reads just before starting the runner.
 install -d /usr/local/libexec /etc/systemd/system/actions.runner.nsgo-.service.d
 cat > /usr/local/libexec/nsgo-runner-runtime-dir <<'SH'
