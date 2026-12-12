@@ -28,6 +28,26 @@ apt-get install -y --no-install-recommends \
 apt-get install -y $NSGO_PACKAGES
 
 systemctl enable docker
+
+# Give the runner a per-user runtime directory, as GitHub's image does (a lingering runner user with XDG_RUNTIME_DIR=/run/user/<uid>). Cirun installs the runner at boot as the system service actions.runner.<org>-<repo>.<name>.service, which has neither, so GLib falls back to $XDG_CACHE_HOME for the runtime directory and WebKitGTK's sandbox fails to bind its a11y D-Bus proxy (bwrap: Can't find source path .../a11y-proxy-*). The drop-in matches every nsgo-dev runner unit by its actions.runner.nsgo- prefix; %u would name root in a system unit, so the helper reads the unit's User= instead and hands the directory over through an environment file, which systemd reads just before starting the runner.
+install -d /usr/local/libexec /etc/systemd/system/actions.runner.nsgo-.service.d
+cat > /usr/local/libexec/nsgo-runner-runtime-dir <<'SH'
+#!/bin/sh
+set -eu
+user=$(systemctl show -P User "$1")
+[ -n "$user" ] || exit 0
+uid=$(id -u "$user")
+loginctl enable-linger "$user"
+timeout 30 sh -c "until [ -d /run/user/$uid ]; do sleep 0.1; done"
+install -d -m 0755 /run/nsgo-runner
+printf 'XDG_RUNTIME_DIR=/run/user/%s\n' "$uid" > "/run/nsgo-runner/$1.env"
+SH
+chmod 0755 /usr/local/libexec/nsgo-runner-runtime-dir
+cat > /etc/systemd/system/actions.runner.nsgo-.service.d/runtime-dir.conf <<'CONF'
+[Service]
+ExecStartPre=+/usr/local/libexec/nsgo-runner-runtime-dir %n
+EnvironmentFile=-/run/nsgo-runner/%n.env
+CONF
 apt-get clean
 rm -rf /var/lib/apt/lists/*
 
