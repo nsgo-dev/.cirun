@@ -1,4 +1,4 @@
-# Rebuilds the Linux runner image every week with image/build.sh, points the linux runner in .cirun.global.yml at it and keeps only the newest two images of the family. Signs in to the nsgo-ci-runners project keylessly through Workload Identity Federation, which only trusts this repository's main branch. Runs on a GitHub-hosted runner: Cirun never gives jobs in the .cirun repository a runner.
+# Rebuilds the Linux runner image every week with image/build.sh, points the linux runners (linux, linux-qq, linux-hz) in .cirun.global.yml at it and keeps only the newest two images of the family. Signs in to the nsgo-ci-runners project keylessly through Workload Identity Federation, which only trusts this repository's main branch. Runs on a GitHub-hosted runner: Cirun never gives jobs in the .cirun repository a runner.
 name: Rebuild runner image
 
 on:
@@ -53,7 +53,7 @@ jobs:
         run: |
           awk -v img="$PROJECT:$IMAGE" '
             /^  - name: / { runner = $3 }
-            runner == "linux" && /^    machine_image: / { sub(/machine_image: .*/, "machine_image: " img); done = 1 }
+            runner ~ /^linux/ && /^    machine_image: / { sub(/machine_image: .*/, "machine_image: " img); done = 1 }
             { print }
             END { if (!done) exit 1 }
           ' .cirun.global.yml > .cirun.global.yml.new

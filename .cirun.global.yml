@@ -1,4 +1,4 @@
-# Cirun runners for every nsgo-dev repository: one GCP Spot VM per job in the nsgo-ci-runners project, deleted when the job ends, so these jobs take none of the 20 runners the organization's repositories share. A workflow job uses one with runs-on: "cirun-linux--${{ github.run_id }}" (the suffix ties each VM to its job).
+# Cirun runners for every nsgo-dev repository: one GCP Spot VM per job in one of three projects, each billing its own account's credit, deleted when the job ends, so these jobs take none of the 20 runners the organization's repositories share. A workflow job uses one with runs-on: "cirun-linux--${{ github.run_id }}" (the suffix ties each VM to its job).
 runners:
   - name: linux
     cloud: gcp
@@ -20,6 +20,50 @@ runners:
       # Pull requests from forks run here too, so the VM carries a service account with no roles: code on it gets no Google Cloud access.
       serviceAccounts:
         - email: nsgo-ci-vm@nsgo-ci-runners.iam.gserviceaccount.com
+          scopes:
+            - https://www.googleapis.com/auth/logging.write
+  # The same Linux VM in the nsgo-ci-runners-qq project, which bills a separate account's credit, so jobs can be spread over the three accounts (cirun-linux-qq).
+  - name: linux-qq
+    cloud: gcp
+    instance_type:
+      - c2d-standard-8
+      - n2-standard-8
+    # The linux runner's image, read from nsgo-ci-runners; the rebuild workflow points every linux* runner at each new image.
+    machine_image: nsgo-ci-runners:nsgo-ci-ubuntu-2404-202612120135
+    preemptible:
+      - true
+      - true
+    region: us-central1-a
+    labels:
+      - cirun-linux-qq
+    extra_config:
+      project_id: nsgo-ci-runners-qq
+      baseDisk:
+        diskSizeGb: 100
+      serviceAccounts:
+        - email: nsgo-ci-vm@nsgo-ci-runners-qq.iam.gserviceaccount.com
+          scopes:
+            - https://www.googleapis.com/auth/logging.write
+  # The same Linux VM in the nsgo-ci-runners-hz project, which bills a third account's credit (cirun-linux-hz).
+  - name: linux-hz
+    cloud: gcp
+    instance_type:
+      - c2d-standard-8
+      - n2-standard-8
+    # The linux runner's image, read from nsgo-ci-runners; the rebuild workflow points every linux* runner at each new image.
+    machine_image: nsgo-ci-runners:nsgo-ci-ubuntu-2404-202612120135
+    preemptible:
+      - true
+      - true
+    region: us-central1-a
+    labels:
+      - cirun-linux-hz
+    extra_config:
+      project_id: nsgo-ci-runners-hz
+      baseDisk:
+        diskSizeGb: 100
+      serviceAccounts:
+        - email: nsgo-ci-vm@nsgo-ci-runners-hz.iam.gserviceaccount.com
           scopes:
             - https://www.googleapis.com/auth/logging.write
   # Windows Server 2025 in the nsgo-ci-runners-qq project, which bills a separate account's credit; GCP's Windows images carry their own pay-as-you-go license.
