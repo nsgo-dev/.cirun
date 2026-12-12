@@ -2,10 +2,15 @@
 runners:
   - name: linux
     cloud: gcp
-    instance_type: c2d-standard-8
+    # The project grants 100 C2D vCPUs in us-central1, so a twelfth concurrent VM would fail; Cirun then tries the next type, and N2 has 200.
+    instance_type:
+      - c2d-standard-8
+      - n2-standard-8
     # Built by image/build.sh: Ubuntu 24.04 with Node 22, a C toolchain, Docker and nsgo's native test packages, as nsgo-dev's jobs expect from GitHub's ubuntu-24.04 image.
     machine_image: nsgo-ci-runners:nsgo-ci-ubuntu-2404-202612120135
-    preemptible: true
+    preemptible:
+      - true
+      - true
     region: us-central1-a
     labels:
       - cirun-linux
@@ -20,10 +25,15 @@ runners:
   # Windows Server 2025 in the nsgo-ci-runners-qq project, which bills a separate account's credit; GCP's Windows images carry their own pay-as-you-go license.
   - name: windows
     cloud: gcp
-    instance_type: c2d-standard-8
+    # The project grants 100 C2D vCPUs in us-central1, so a twelfth concurrent VM would fail; Cirun then tries the next type, and N2 has 200.
+    instance_type:
+      - c2d-standard-8
+      - n2-standard-8
     # Built by image/build-windows.sh: Windows Server 2025 Datacenter with the CJK language capabilities, Git for Windows, the WebView2 Runtime and console autologon for the local user runner, whose password each VM sets at random on its first boot.
     machine_image: nsgo-ci-runners-qq:nsgo-ci-windows-2025-202612111741
-    preemptible: true
+    preemptible:
+      - true
+      - true
     region: us-central1-a
     labels:
       - cirun-windows
