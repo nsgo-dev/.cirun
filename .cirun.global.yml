@@ -78,7 +78,7 @@ runners:
     extra_config:
       baseDisk:
         diskSizeGb: 100
-        diskType: "projects/nsgo-ci-runners/zones/us-central1-a/diskTypes/pd-balanced"
+        diskType: pd-balanced
       serviceAccounts:
         - email: nsgo-ci-vm@nsgo-ci-runners.iam.gserviceaccount.com
           scopes:
