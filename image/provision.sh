@@ -53,6 +53,11 @@ cat > /etc/systemd/system/actions.runner.nsgo-.service.d/runtime-dir.conf <<'CON
 ExecStartPre=+/usr/local/libexec/nsgo-runner-runtime-dir %n
 EnvironmentFile=-/run/nsgo-runner/%n.env
 CONF
+# Power the VM off once its runner has finished. Cirun's runners are ephemeral, one job each, and Cirun normally deletes the VM within minutes of its job; when it misses one, the VM stays up and billed with nothing to do (headless-kiln run 49380672339's VM idled 3.6 hours after a 27-second job, until deleted by hand). A stopped VM bills only its disk, and the VM cannot delete itself, since its service account has no roles. The delay lets the runner's last log upload and Cirun's provisioning script finish.
+cat > /etc/systemd/system/actions.runner.nsgo-.service.d/poweroff.conf <<'CONF'
+[Service]
+ExecStopPost=+/usr/bin/systemd-run --on-active=30 --unit=nsgo-runner-poweroff /usr/bin/systemctl poweroff
+CONF
 apt-get clean
 rm -rf /var/lib/apt/lists/*
 
