@@ -66,6 +66,23 @@ runners:
         - email: nsgo-ci-vm@nsgo-ci-runners-hz.iam.gserviceaccount.com
           scopes:
             - https://www.googleapis.com/auth/logging.write
+  # Trial of C3D, whose Spot price in us-central1 is about half of C2D's for the same 8 vCPUs and 32 GB ($0.087 against $0.174 an hour). C3D cannot boot from pd-standard, the disk GCE gives when none is named, so the boot disk is pd-balanced. Once a job here has passed, the linux* runners above switch to it.
+  - name: linux-c3d
+    cloud: gcp
+    instance_type: c3d-standard-8
+    machine_image: nsgo-ci-runners:nsgo-ci-ubuntu-2404-202612122243
+    preemptible: true
+    region: us-central1-a
+    labels:
+      - cirun-linux-c3d
+    extra_config:
+      baseDisk:
+        diskSizeGb: 100
+        diskType: "projects/nsgo-ci-runners/zones/us-central1-a/diskTypes/pd-balanced"
+      serviceAccounts:
+        - email: nsgo-ci-vm@nsgo-ci-runners.iam.gserviceaccount.com
+          scopes:
+            - https://www.googleapis.com/auth/logging.write
   # Windows Server 2025 in the nsgo-ci-runners-qq project, which bills a separate account's credit; GCP's Windows images carry their own pay-as-you-go license.
   - name: windows
     cloud: gcp
