@@ -206,3 +206,37 @@ func TestParseRunners(t *testing.T) {
 		}
 	}
 }
+
+// A repository moved to a second runner after the first went over budget: when the second goes over too, the variable is removed and the parked name keeps the first runner, which comes back next month.
+func TestSecondRunnerOverBudgetKeepsTheFirstParked(t *testing.T) {
+	f := &fakeGitHub{vars: map[string]map[string]string{
+		"nsgo": {"NSGO_TEST_RUNNER_OVER_BUDGET": "cirun-linux", "NSGO_TEST_RUNNER": "cirun-linux-qq"},
+	}}
+	g := newTestGuard(t, f)
+	if code := push(t, g, "budget-qq", 120, 100); code != http.StatusOK {
+		t.Fatalf("qq over budget: status %d", code)
+	}
+	if want := map[string]string{"NSGO_TEST_RUNNER_OVER_BUDGET": "cirun-linux"}; !reflect.DeepEqual(f.vars["nsgo"], want) {
+		t.Fatalf("qq over budget: %v, want %v", f.vars["nsgo"], want)
+	}
+	if code := push(t, g, "budget-main", 10, 15000); code != http.StatusOK {
+		t.Fatalf("new month: status %d", code)
+	}
+	if want := map[string]string{"NSGO_TEST_RUNNER": "cirun-linux"}; !reflect.DeepEqual(f.vars["nsgo"], want) {
+		t.Fatalf("new month: %v, want %v", f.vars["nsgo"], want)
+	}
+}
+
+// At the start of a month the first runner's restore replaces the second runner the repository was moved to.
+func TestRestoreReplacesAStandInRunner(t *testing.T) {
+	f := &fakeGitHub{vars: map[string]map[string]string{
+		"nsgo": {"NSGO_TEST_RUNNER_OVER_BUDGET": "cirun-linux", "NSGO_TEST_RUNNER": "cirun-linux-qq"},
+	}}
+	g := newTestGuard(t, f)
+	if code := push(t, g, "budget-main", 10, 15000); code != http.StatusOK {
+		t.Fatalf("new month: status %d", code)
+	}
+	if want := map[string]string{"NSGO_TEST_RUNNER": "cirun-linux"}; !reflect.DeepEqual(f.vars["nsgo"], want) {
+		t.Fatalf("new month: %v, want %v", f.vars["nsgo"], want)
+	}
+}

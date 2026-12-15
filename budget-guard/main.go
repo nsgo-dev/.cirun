@@ -130,9 +130,9 @@ func (g *guard) reconcile(label string, over bool) ([]string, error) {
 			errs = append(errs, err)
 			continue
 		}
-		names := map[string]bool{}
+		values := map[string]string{}
 		for _, v := range vars {
-			names[v.Name] = true
+			values[v.Name] = v.Value
 		}
 		for _, v := range vars {
 			if v.Value != label {
@@ -148,7 +148,17 @@ func (g *guard) reconcile(label string, over bool) ([]string, error) {
 			} else if strings.HasSuffix(v.Name, parkedSuffix) {
 				continue
 			}
-			if err := g.gh.rename(g.org, repo, from, to, v.Value, names[to]); err != nil {
+			parkedValue, toExists := values[to]
+			if over && toExists && parkedValue != v.Value {
+				// The variable already stands in for another runner that went over budget first (a repository moved from it to this one), so that parked name keeps the original runner, the one to come back to, and this one is only removed.
+				if err := g.gh.remove(g.org, repo, from); err != nil {
+					errs = append(errs, err)
+					continue
+				}
+				changed = append(changed, fmt.Sprintf("%s: %s removed, %s keeps %s", repo, from, to, parkedValue))
+				continue
+			}
+			if err := g.gh.rename(g.org, repo, from, to, v.Value, toExists); err != nil {
 				errs = append(errs, err)
 				continue
 			}
@@ -239,6 +249,10 @@ func (c *github) variables(org, repo string) ([]variable, error) {
 			return all, nil
 		}
 	}
+}
+
+func (c *github) remove(org, repo, name string) error {
+	return c.do(http.MethodDelete, "/repos/"+url.PathEscape(org)+"/"+url.PathEscape(repo)+"/actions/variables/"+url.PathEscape(name), nil, nil)
 }
 
 // rename gives a variable a new name: it writes the new one first, so a failure in between leaves the variable under both names rather than under neither.
