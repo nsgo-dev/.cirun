@@ -58,6 +58,41 @@ cat > /etc/systemd/system/actions.runner.nsgo-.service.d/poweroff.conf <<'CONF'
 [Service]
 ExecStopPost=+/usr/bin/systemd-run --on-active=30 --unit=nsgo-runner-poweroff /usr/bin/systemctl poweroff
 CONF
+# Power the VM off when its runner never gets a job. Cirun labels each VM for one workflow run, and when that run is cancelled before the job reaches the VM (a newer push cancelling it through its concurrency group), the runner waits for a job that will never come and the drop-in above never fires: on 2026-12-15, 21 such VMs idled at once, holding 168 of the projects' vCPUs. A queued job takes its VM within a minute or two of the runner registering, so a VM that has run no job 15 minutes after boot is powered off. The check runs every minute and marks the VM busy once it sees the runner's job process, Runner.Worker; it is enabled here and starts on the runners' first boot, not on this build VM.
+cat > /usr/local/libexec/nsgo-runner-idle <<'SH'
+#!/bin/sh
+set -eu
+if pgrep -f Runner.Worker >/dev/null; then
+  install -d /run/nsgo-runner
+  touch /run/nsgo-runner/busy
+  exit 0
+fi
+[ -e /run/nsgo-runner/busy ] && exit 0
+[ "$(cut -d. -f1 /proc/uptime)" -ge 900 ] && systemctl poweroff
+exit 0
+SH
+chmod 0755 /usr/local/libexec/nsgo-runner-idle
+cat > /etc/systemd/system/nsgo-runner-idle.service <<'UNIT'
+[Unit]
+Description=Power off a runner VM that never got a job
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/nsgo-runner-idle
+UNIT
+cat > /etc/systemd/system/nsgo-runner-idle.timer <<'UNIT'
+[Unit]
+Description=Check every minute whether this runner VM has had a job
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl enable nsgo-runner-idle.timer
 apt-get clean
 rm -rf /var/lib/apt/lists/*
 
