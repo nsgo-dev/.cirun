@@ -39,11 +39,12 @@ done
 gc secrets describe budget-guard-github-token >/dev/null 2>&1 || gc secrets create budget-guard-github-token --replication-policy=automatic
 gc secrets add-iam-policy-binding budget-guard-github-token --member="serviceAccount:$runtime" --role=roles/secretmanager.secretAccessor >/dev/null
 
+# BUDGET_RUNNERS holds commas, gcloud's default separator between variables, so the list is given with ^;^ as the separator instead.
 runners=$(for b in "${budgets[@]}"; do IFS=: read -r _ _ _ id label <<<"$b"; printf '%s=%s,' "$id" "$label"; done)
 # One instance handling one message at a time keeps two budgets' notifications from renaming the same variables at once; Pub/Sub redelivers whatever gets turned away.
 gc run deploy budget-guard --source="$dir" --region=$region --service-account="$runtime" --build-service-account="projects/$project/serviceAccounts/$builder" \
   --no-allow-unauthenticated --max-instances=1 --concurrency=1 --cpu=1 --memory=256Mi --timeout=300 \
-  --set-env-vars="GITHUB_ORG=nsgo-dev,BUDGET_RUNNERS=${runners%,}" \
+  --set-env-vars="^;^GITHUB_ORG=nsgo-dev;BUDGET_RUNNERS=${runners%,}" \
   --set-secrets=GITHUB_TOKEN=budget-guard-github-token:latest
 gc run services add-iam-policy-binding budget-guard --region=$region --member="serviceAccount:$pusher" --role=roles/run.invoker >/dev/null
 url=$(gc run services describe budget-guard --region=$region --format='value(status.url)')
