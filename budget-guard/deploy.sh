@@ -27,15 +27,21 @@ gc services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry
 sa() { gc iam service-accounts describe "$1@$project.iam.gserviceaccount.com" >/dev/null 2>&1 || gc iam service-accounts create "$1" --display-name="$2"; }
 sa budget-guard "budget-guard runtime"
 sa budget-guard-push "Pub/Sub push to budget-guard"
+sa budget-guard-build "Cloud Build for budget-guard"
 runtime=budget-guard@$project.iam.gserviceaccount.com
 pusher=budget-guard-push@$project.iam.gserviceaccount.com
+builder=budget-guard-build@$project.iam.gserviceaccount.com
+# The project's default compute service account has no roles, so the source build runs as its own account with just what a build needs: read the uploaded source, push the image, write its log.
+for role in roles/storage.objectViewer roles/artifactregistry.writer roles/logging.logWriter; do
+  gc projects add-iam-policy-binding $project --member="serviceAccount:$builder" --role=$role --condition=None >/dev/null
+done
 
 gc secrets describe budget-guard-github-token >/dev/null 2>&1 || gc secrets create budget-guard-github-token --replication-policy=automatic
 gc secrets add-iam-policy-binding budget-guard-github-token --member="serviceAccount:$runtime" --role=roles/secretmanager.secretAccessor >/dev/null
 
 runners=$(for b in "${budgets[@]}"; do IFS=: read -r _ _ _ id label <<<"$b"; printf '%s=%s,' "$id" "$label"; done)
 # One instance handling one message at a time keeps two budgets' notifications from renaming the same variables at once; Pub/Sub redelivers whatever gets turned away.
-gc run deploy budget-guard --source="$dir" --region=$region --service-account="$runtime" \
+gc run deploy budget-guard --source="$dir" --region=$region --service-account="$runtime" --build-service-account="projects/$project/serviceAccounts/$builder" \
   --no-allow-unauthenticated --max-instances=1 --concurrency=1 --cpu=1 --memory=256Mi --timeout=300 \
   --set-env-vars="GITHUB_ORG=nsgo-dev,BUDGET_RUNNERS=${runners%,}" \
   --set-secrets=GITHUB_TOKEN=budget-guard-github-token:latest
