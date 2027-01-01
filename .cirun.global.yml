@@ -1,39 +1,15 @@
-# Cirun runners for every nsgo-dev repository: one GCP Spot VM per job in one of three projects, each billing its own account's credit, deleted when the job ends, so these jobs take none of the 20 runners the organization's repositories share. A workflow job uses one with runs-on: "cirun-linux--${{ github.run_id }}" (the suffix ties each VM to its job).
+# Cirun runners for every nsgo-dev repository: one GCP Spot VM per job in one of two projects, each billing its own account's credit and watched by budget-guard, deleted when the job ends, so these jobs take none of the 20 runners the organization's repositories share. A workflow job uses one with runs-on: "cirun-windows--${{ github.run_id }}" (the suffix ties each VM to its job).
 runners:
-  - name: linux
+  # Linux jobs run on Blacksmith. The two linux runners are the standby should it stop: a repository moves back by naming one in its workflows, as `runs-on: cirun-linux-qq--${{ github.run_id }}`. This one is in the nsgo-ci-runners-qq project (cirun-linux-qq).
+  - name: linux-qq
     cloud: gcp
     # C3D first: its Spot price in us-central1 is about half of C2D's for the same 8 vCPUs and 32 GB ($0.087 against $0.174 an hour), and headless-kiln's Linux tests ran in 6.7 minutes on it against 7 to 8 on C2D. When C3D is out of stock or a quota is used up, Cirun tries the next type: C2D, then N2. C3D cannot boot from pd-standard, the disk GCE gives when none is named, so the boot disk is pd-balanced. pd-balanced counts against SSD_TOTAL_GB, which each project raised to 2500 GB in us-central1: twenty-five 100 GB VMs, as many as its 200 CPUS allow.
     instance_type:
       - c3d-standard-8
       - c2d-standard-8
       - n2-standard-8
-    # Built by image/build.sh: Ubuntu 24.04 with Node 22, a C toolchain, Docker and nsgo's native test packages, as nsgo-dev's jobs expect from GitHub's ubuntu-24.04 image.
-    machine_image: nsgo-ci-runners:nsgo-ci-ubuntu-2404-202612281043
-    preemptible:
-      - true
-      - true
-      - true
-    region: us-central1-a
-    labels:
-      - cirun-linux
-    extra_config:
-      baseDisk:
-        diskSizeGb: 100
-        diskType: pd-balanced
-      # Pull requests from forks run here too, so the VM carries a service account with no roles: code on it gets no Google Cloud access.
-      serviceAccounts:
-        - email: nsgo-ci-vm@nsgo-ci-runners.iam.gserviceaccount.com
-          scopes:
-            - https://www.googleapis.com/auth/logging.write
-  # The same Linux VM in the nsgo-ci-runners-qq project, which bills a separate account's credit, so jobs can be spread over the three accounts (cirun-linux-qq).
-  - name: linux-qq
-    cloud: gcp
-    instance_type:
-      - c3d-standard-8
-      - c2d-standard-8
-      - n2-standard-8
-    # The linux runner's image, read from nsgo-ci-runners; the rebuild workflow points every linux* runner at each new image.
-    machine_image: nsgo-ci-runners:nsgo-ci-ubuntu-2404-202612281043
+    # Built by image/build.sh: Ubuntu 24.04 with Node 22, a C toolchain, Docker and nsgo's native test packages, as nsgo-dev's jobs expect from GitHub's ubuntu-24.04 image. It lives in nsgo-ci-runners-hz, and the rebuild workflow points both linux runners at each new one.
+    machine_image: nsgo-ci-runners-hz:nsgo-ci-ubuntu-2404-202612281043
     preemptible:
       - true
       - true
@@ -46,19 +22,20 @@ runners:
       baseDisk:
         diskSizeGb: 100
         diskType: pd-balanced
+      # Pull requests from forks run here too, so the VM carries a service account with no roles: code on it gets no Google Cloud access.
       serviceAccounts:
         - email: nsgo-ci-vm@nsgo-ci-runners-qq.iam.gserviceaccount.com
           scopes:
             - https://www.googleapis.com/auth/logging.write
-  # The same Linux VM in the nsgo-ci-runners-hz project, which bills a third account's credit (cirun-linux-hz).
+  # The same Linux VM in the nsgo-ci-runners-hz project (cirun-linux-hz).
   - name: linux-hz
     cloud: gcp
     instance_type:
       - c3d-standard-8
       - c2d-standard-8
       - n2-standard-8
-    # The linux runner's image, read from nsgo-ci-runners; the rebuild workflow points every linux* runner at each new image.
-    machine_image: nsgo-ci-runners:nsgo-ci-ubuntu-2404-202612281043
+    # The linux-qq runner's image.
+    machine_image: nsgo-ci-runners-hz:nsgo-ci-ubuntu-2404-202612281043
     preemptible:
       - true
       - true
@@ -75,7 +52,7 @@ runners:
         - email: nsgo-ci-vm@nsgo-ci-runners-hz.iam.gserviceaccount.com
           scopes:
             - https://www.googleapis.com/auth/logging.write
-  # Windows Server 2025 in the nsgo-ci-runners-qq project, which bills a separate account's credit; GCP's Windows images carry their own pay-as-you-go license.
+  # Windows Server 2025 in the nsgo-ci-runners-qq project; GCP's Windows images carry their own pay-as-you-go license.
   - name: windows
     cloud: gcp
     # The project grants 100 C2D vCPUs in us-central1, so a thirteenth concurrent VM would fail; Cirun then tries the next type, and N2 has 200.
@@ -101,11 +78,11 @@ runners:
         - email: nsgo-ci-vm@nsgo-ci-runners-qq.iam.gserviceaccount.com
           scopes:
             - https://www.googleapis.com/auth/logging.write
-  # Android emulator jobs in the nsgo-ci-runners-hz project, which bills a separate account's credit. N2 runs nested virtualization, which the image's enable-vmx license turns on, so the emulator gets /dev/kvm; N2 also needs the gVNIC interface below and an image with the GVNIC guest OS feature.
+  # Android emulator jobs in the nsgo-ci-runners-hz project. N2 runs nested virtualization, which the image's enable-vmx license turns on, so the emulator gets /dev/kvm; N2 also needs the gVNIC interface below and an image with the GVNIC guest OS feature.
   - name: android
     cloud: gcp
     instance_type: n2-standard-8
-    # Built by image/build-android.sh: the linux runner's image plus a JDK, the Android SDK at /usr/local/lib/android/sdk with the packages nsgo's android-emulator jobs install, and /dev/kvm open to every user.
+    # Built by image/build-android.sh: the linux runners' image plus a JDK, the Android SDK at /usr/local/lib/android/sdk with the packages nsgo's android-emulator jobs install, and /dev/kvm open to every user.
     machine_image: nsgo-ci-runners-hz:nsgo-ci-android-2404-202612111238
     preemptible: true
     region: us-central1-a

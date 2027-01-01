@@ -1,6 +1,6 @@
-// Command budget-guard moves nsgo-dev's jobs off a Cirun runner once its Google Cloud project has spent its monthly budget, and back when a new month starts.
+// Command budget-guard moves nsgo-dev's jobs off a Google Cloud project's Cirun runners once the project has spent its monthly budget, and back when a new month starts.
 //
-// Each project's budget publishes its spend to a Pub/Sub topic several times a day; a push subscription delivers every message here. Workflows pick a Cirun runner through repository variables such as NSGO_TEST_RUNNER=cirun-linux and fall back to GitHub's hosted runners when the variable is unset. While a project is over budget, every variable naming its runner is renamed to NAME_OVER_BUDGET, so new jobs run on hosted runners and jobs already on a VM finish there; once the spend is under the budget again, the variables get their names back.
+// Each project's budget publishes its spend to a Pub/Sub topic several times a day; a push subscription delivers every message here. Workflows pick a Cirun runner through repository variables such as NSGO_WINDOWS_RUNNER=cirun-windows and fall back to GitHub's hosted runners when the variable is unset. While a project is over budget, every variable naming one of its runners is renamed to NAME_OVER_BUDGET, so new jobs run on hosted runners and jobs already on a VM finish there; once the spend is under the budget again, the variables get their names back.
 package main
 
 import (
@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -40,7 +41,7 @@ type pushRequest struct {
 
 type guard struct {
 	org     string
-	runners map[string]string // budget ID -> runner label
+	runners map[string][]string // budget ID -> labels of its project's runners
 	gh      *github
 }
 
@@ -69,15 +70,16 @@ func mustEnv(name string) string {
 	return v
 }
 
-// parseRunners reads "budgetID=label,budgetID=label".
-func parseRunners(s string) (map[string]string, error) {
-	m := map[string]string{}
+// parseRunners reads "budgetID=label+label,budgetID=label".
+func parseRunners(s string) (map[string][]string, error) {
+	m := map[string][]string{}
 	for _, pair := range strings.Split(s, ",") {
-		id, label, ok := strings.Cut(strings.TrimSpace(pair), "=")
-		if !ok || id == "" || label == "" {
-			return nil, fmt.Errorf("BUDGET_RUNNERS entry %q is not budgetID=label", pair)
+		id, list, ok := strings.Cut(strings.TrimSpace(pair), "=")
+		labels := strings.Split(list, "+")
+		if !ok || id == "" || slices.Contains(labels, "") {
+			return nil, fmt.Errorf("BUDGET_RUNNERS entry %q is not budgetID=label+label", pair)
 		}
-		m[id] = label
+		m[id] = labels
 	}
 	return m, nil
 }
@@ -94,7 +96,7 @@ func (g *guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	budgetID := req.Message.Attributes["budgetId"]
-	label, ok := g.runners[budgetID]
+	labels, ok := g.runners[budgetID]
 	if !ok {
 		log.Printf("ignoring budget %q: no runner configured", budgetID)
 		return
@@ -105,19 +107,19 @@ func (g *guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	over := n.CostAmount >= n.BudgetAmount
-	changed, err := g.reconcile(label, over)
+	changed, err := g.reconcile(labels, over)
 	for _, c := range changed {
-		log.Printf("%s: %s %.2f/%.2f %s since %s: %s", label, n.BudgetDisplayName, n.CostAmount, n.BudgetAmount, n.CurrencyCode, n.CostIntervalStart, c)
+		log.Printf("%s %.2f/%.2f %s since %s: %s", n.BudgetDisplayName, n.CostAmount, n.BudgetAmount, n.CurrencyCode, n.CostIntervalStart, c)
 	}
 	if err != nil {
 		// Pub/Sub redelivers on a non-2xx answer; reconcile is idempotent.
-		log.Printf("%s: %v", label, err)
+		log.Printf("%s: %v", n.BudgetDisplayName, err)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
 }
 
-// reconcile parks every variable naming label when over is true and restores every parked one otherwise, returning what it changed.
-func (g *guard) reconcile(label string, over bool) ([]string, error) {
+// reconcile parks every variable naming one of labels when over is true and restores every parked one otherwise, returning what it changed.
+func (g *guard) reconcile(labels []string, over bool) ([]string, error) {
 	repos, err := g.gh.repos(g.org)
 	if err != nil {
 		return nil, err
@@ -135,7 +137,7 @@ func (g *guard) reconcile(label string, over bool) ([]string, error) {
 			values[v.Name] = v.Value
 		}
 		for _, v := range vars {
-			if v.Value != label {
+			if !slices.Contains(labels, v.Value) {
 				continue
 			}
 			from, to := v.Name, v.Name+parkedSuffix
@@ -155,14 +157,14 @@ func (g *guard) reconcile(label string, over bool) ([]string, error) {
 					errs = append(errs, err)
 					continue
 				}
-				changed = append(changed, fmt.Sprintf("%s: %s removed, %s keeps %s", repo, from, to, parkedValue))
+				changed = append(changed, fmt.Sprintf("%s: %s=%s removed, %s keeps %s", repo, from, v.Value, to, parkedValue))
 				continue
 			}
 			if err := g.gh.rename(g.org, repo, from, to, v.Value, toExists); err != nil {
 				errs = append(errs, err)
 				continue
 			}
-			changed = append(changed, fmt.Sprintf("%s: %s -> %s", repo, from, to))
+			changed = append(changed, fmt.Sprintf("%s: %s=%s -> %s", repo, from, v.Value, to))
 		}
 	}
 	return changed, errors.Join(errs...)
