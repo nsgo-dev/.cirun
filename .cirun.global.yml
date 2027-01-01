@@ -9,7 +9,7 @@ runners:
       - c2d-standard-8
       - n2-standard-8
     # Built by image/build.sh: Ubuntu 24.04 with Node 22, a C toolchain, Docker and nsgo's native test packages, as nsgo-dev's jobs expect from GitHub's ubuntu-24.04 image. It lives in nsgo-ci-runners-hz, and the rebuild workflow points both linux runners at each new one.
-    machine_image: nsgo-ci-runners-hz:nsgo-ci-ubuntu-2404-202612281043
+    machine_image: nsgo-ci-runners-hz:nsgo-ci-ubuntu-2404-202701010429
     preemptible:
       - true
       - true
@@ -35,7 +35,7 @@ runners:
       - c2d-standard-8
       - n2-standard-8
     # The linux-qq runner's image.
-    machine_image: nsgo-ci-runners-hz:nsgo-ci-ubuntu-2404-202612281043
+    machine_image: nsgo-ci-runners-hz:nsgo-ci-ubuntu-2404-202701010429
     preemptible:
       - true
       - true
