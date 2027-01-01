@@ -1,14 +1,14 @@
 #!/bin/bash
 # Builds the image the android runner in .cirun.global.yml boots: starts a VM in the nsgo-ci-runners-hz project from the Linux runner image (build.sh's output, passed as the first argument), runs provision-android.sh on it over SSH with its output streamed here, stops it and saves its disk as nsgo-ci-android-2404-<date> (image family nsgo-ci-android-2404) with the enable-vmx license, so N2 VMs booted from it get nested virtualization and /dev/kvm for the Android emulator, then deletes the VM. Point the android runner's machine_image at the printed name afterwards.
 #
-#   image/build-android.sh nsgo-ci-ubuntu-2404-<date>    # needs gcloud signed in with access to nsgo-ci-runners-hz and roles/compute.imageUser on that image in nsgo-ci-runners
+#   image/build-android.sh nsgo-ci-ubuntu-2404-<date>    # needs gcloud signed in with access to nsgo-ci-runners-hz
 #
 # NSGO_GCLOUD_ACCOUNT, when set, picks the gcloud account for every call instead of the active one.
 set -euo pipefail
 
 project=nsgo-ci-runners-hz
 zone=us-central1-a
-source_image=projects/nsgo-ci-runners/global/images/${1:?usage: build-android.sh <nsgo-ci-runners Linux image name>}
+source_image=projects/$project/global/images/${1:?usage: build-android.sh <Linux image name>}
 dir=$(cd "$(dirname "$0")" && pwd)
 stamp=$(date -u +%Y%m%d%H%M)
 vm=image-build-android-$stamp

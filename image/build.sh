@@ -1,10 +1,10 @@
 #!/bin/bash
-# Builds the runner image .cirun.global.yml boots: starts a VM from Ubuntu 24.04, runs provision.sh on it over SSH with its output streamed here, stops it, saves its disk as nsgo-ci-ubuntu-2404-<date> in the nsgo-ci-runners project (image family nsgo-ci-ubuntu-2404) and deletes the VM. Point machine_image at the printed name afterwards.
+# Builds the image the linux runners in .cirun.global.yml boot: starts a VM from Ubuntu 24.04, runs provision.sh on it over SSH with its output streamed here, stops it, saves its disk as nsgo-ci-ubuntu-2404-<date> in the nsgo-ci-runners-hz project (image family nsgo-ci-ubuntu-2404) and deletes the VM. Point their machine_image at the printed name afterwards.
 #
-#   image/build.sh            # needs gcloud signed in with access to nsgo-ci-runners
+#   image/build.sh            # needs gcloud signed in with access to nsgo-ci-runners-hz
 set -euo pipefail
 
-project=nsgo-ci-runners
+project=nsgo-ci-runners-hz
 zone=us-central1-a
 dir=$(cd "$(dirname "$0")" && pwd)
 stamp=$(date -u +%Y%m%d%H%M)
